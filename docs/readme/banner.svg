@@ -1,0 +1,127 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="340" viewBox="0 0 1200 340" role="img" aria-labelledby="title">
+  <title id="title">Tern: API client cho máy tính</title>
+  <defs>
+    <radialGradient id="glow-blue" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5ea1ff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#5ea1ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-purple" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#bd5eff" stop-opacity="0.45"/>
+      <stop offset="100%" stop-color="#bd5eff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-cyan" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#5ef1ff" stop-opacity="0.35"/>
+      <stop offset="100%" stop-color="#5ef1ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="title-fill" x1="0" y1="0" x2="1" y2="0" gradientUnits="objectBoundingBox" spreadMethod="repeat">
+      <stop offset="0%" stop-color="#5ea1ff"/>
+      <stop offset="35%" stop-color="#5ef1ff"/>
+      <stop offset="65%" stop-color="#bd5eff"/>
+      <stop offset="100%" stop-color="#5ea1ff"/>
+      <animateTransform attributeName="gradientTransform" type="translate" values="-1 0;0 0" dur="6s" repeatCount="indefinite"/>
+    </linearGradient>
+    <pattern id="dots" width="24" height="24" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1" fill="#ffffff" fill-opacity="0.07"/>
+    </pattern>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="2.5"/>
+    </filter>
+    <clipPath id="frame">
+      <rect width="1200" height="340" rx="18"/>
+    </clipPath>
+    <path id="edge-login" d="M790 98 L830 98"/>
+    <path id="edge-job" d="M905 126 L905 200"/>
+    <path id="edge-report" d="M980 228 L1020 228"/>
+  </defs>
+
+  <g clip-path="url(#frame)">
+    <rect width="1200" height="340" fill="#16181a"/>
+
+    <!-- aurora drifting behind everything -->
+    <circle r="260" fill="url(#glow-blue)">
+      <animate attributeName="cx" values="180;320;180" dur="14s" repeatCount="indefinite"/>
+      <animate attributeName="cy" values="60;140;60" dur="14s" repeatCount="indefinite"/>
+    </circle>
+    <circle r="300" fill="url(#glow-purple)">
+      <animate attributeName="cx" values="980;820;980" dur="18s" repeatCount="indefinite"/>
+      <animate attributeName="cy" values="300;200;300" dur="18s" repeatCount="indefinite"/>
+    </circle>
+    <circle r="200" fill="url(#glow-cyan)">
+      <animate attributeName="cx" values="620;700;620" dur="11s" repeatCount="indefinite"/>
+      <animate attributeName="cy" values="20;90;20" dur="11s" repeatCount="indefinite"/>
+    </circle>
+    <rect width="1200" height="340" fill="url(#dots)"/>
+
+    <!-- name and what it is -->
+    <g font-family="'Segoe UI', Inter, system-ui, -apple-system, Helvetica, Arial, sans-serif">
+      <text x="72" y="160" font-size="96" font-weight="800" letter-spacing="-2" fill="url(#title-fill)">Tern</text>
+      <text x="76" y="206" font-size="26" font-weight="600" fill="#ffffff">API client cho máy tính</text>
+      <text x="76" y="242" font-size="17" fill="#7b8496">REST · GraphQL · gRPC · WebSocket</text>
+      <text x="76" y="268" font-size="17" fill="#7b8496">Flow · Kiểm tra theo OpenAPI · Offline</text>
+    </g>
+
+    <!-- a small flow: log in, start a job, wait until it is done, fetch the report -->
+    <g font-family="ui-monospace, 'Cascadia Code', Consolas, Menlo, monospace" font-size="13">
+      <g stroke="#5eff6c" stroke-width="2" fill="none" stroke-dasharray="6 6">
+        <use href="#edge-login"/>
+        <use href="#edge-job"/>
+        <use href="#edge-report"/>
+        <animate attributeName="stroke-dashoffset" values="12;0" dur="0.8s" repeatCount="indefinite"/>
+      </g>
+      <!-- the request polled again until its condition holds -->
+      <path d="M830 214 C 790 214, 790 248, 830 248" stroke="#ffbd5e" stroke-width="2" fill="none" stroke-dasharray="4 5">
+        <animate attributeName="stroke-dashoffset" values="0;18" dur="1s" repeatCount="indefinite"/>
+      </path>
+      <text x="788" y="235" fill="#ffbd5e" font-size="11" text-anchor="end">⟳ chờ đến khi xong</text>
+
+      <g>
+        <rect x="640" y="70" width="150" height="56" rx="10" fill="#1e2124" stroke="#3c4048"/>
+        <rect x="640" y="70" width="4" height="56" rx="2" fill="#5eff6c"/>
+        <text x="656" y="94" fill="#ffbd5e" font-weight="700">POST</text>
+        <text x="656" y="114" fill="#ffffff">/login</text>
+      </g>
+      <g>
+        <rect x="830" y="70" width="150" height="56" rx="10" fill="#1e2124" stroke="#3c4048"/>
+        <rect x="830" y="70" width="4" height="56" rx="2" fill="#5eff6c"/>
+        <text x="846" y="94" fill="#ffbd5e" font-weight="700">POST</text>
+        <text x="846" y="114" fill="#ffffff">/jobs</text>
+      </g>
+      <g>
+        <rect x="830" y="200" width="150" height="56" rx="10" fill="#1e2124" stroke="#3c4048"/>
+        <rect x="830" y="200" width="4" height="56" rx="2" fill="#ffbd5e">
+          <animate attributeName="fill" values="#ffbd5e;#5eff6c;#ffbd5e" dur="4s" repeatCount="indefinite"/>
+        </rect>
+        <text x="846" y="224" fill="#5eff6c" font-weight="700">GET</text>
+        <text x="846" y="244" fill="#ffffff">/jobs/{id}</text>
+      </g>
+      <g>
+        <rect x="1020" y="200" width="150" height="56" rx="10" fill="#1e2124" stroke="#3c4048"/>
+        <rect x="1020" y="200" width="4" height="56" rx="2" fill="#5eff6c"/>
+        <text x="1036" y="224" fill="#5eff6c" font-weight="700">GET</text>
+        <text x="1036" y="244" fill="#ffffff">/report</text>
+      </g>
+
+      <!-- labels of the exits taken -->
+      <g font-size="11">
+        <rect x="914" y="152" width="34" height="18" rx="5" fill="#16181a" stroke="#3c4048"/>
+        <text x="920" y="165" fill="#5eff6c">201</text>
+        <rect x="984" y="262" width="118" height="18" rx="5" fill="#16181a" stroke="#3c4048"/>
+        <text x="990" y="275" fill="#5ef1ff">If state = done</text>
+      </g>
+
+      <!-- a response travelling along each connection -->
+      <g fill="#5ef1ff">
+        <circle r="7" filter="url(#soft)" opacity="0.8">
+          <animateMotion dur="3s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.3;1" calcMode="linear"><mpath href="#edge-login"/></animateMotion>
+        </circle>
+        <circle r="7" filter="url(#soft)" opacity="0.8">
+          <animateMotion dur="3s" begin="-2.1s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.3;1" calcMode="linear"><mpath href="#edge-job"/></animateMotion>
+        </circle>
+        <circle r="7" filter="url(#soft)" opacity="0.8">
+          <animateMotion dur="3s" begin="-1.2s" repeatCount="indefinite" keyPoints="0;1;1" keyTimes="0;0.3;1" calcMode="linear"><mpath href="#edge-report"/></animateMotion>
+        </circle>
+      </g>
+    </g>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="339" rx="18" fill="none" stroke="#3c4048"/>
+</svg>
