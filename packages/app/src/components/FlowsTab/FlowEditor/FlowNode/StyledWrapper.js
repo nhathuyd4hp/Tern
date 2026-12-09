@@ -111,6 +111,10 @@ const StyledWrapper = styled.div`
     &.redirect .status-code { color: ${(props) => kindColor(props.theme, 'redirect')}; }
     &.error .status-code { color: ${(props) => kindColor(props.theme, 'error')}; }
     &.other .status-code { color: ${(props) => kindColor(props.theme, 'other')}; }
+
+    &.branch { border-left-color: ${(props) => props.theme.colors.text.muted}; border-left-style: dashed; }
+    &.branch .status-phrase { font-family: monospace; }
+    &.branch.taken { border-left-color: ${(props) => kindColor(props.theme, 'ok')}; border-left-style: solid; background: ${(props) => rgba(kindColor(props.theme, 'ok'), 0.1)}; }
   }
 
   .react-flow__handle {

@@ -6,7 +6,10 @@ import Select from 'ui/Select';
 import { freeVariableName, getBodyText, getRequestLabel, getResolvedUrl, getVariableNameProblem } from 'utils/flows';
 import { getDefaultItemConditions, getItemKeys, getListOf, getResponseFields } from 'utils/flows/responseFields';
 import TimeoutField from '../../TimeoutField';
+import BranchSection from './BranchSection';
+import CheckSection from './CheckSection';
 import Conditions from './Conditions';
+import PollSection from './PollSection';
 import WebSocketSection from './WebSocketSection';
 import ResponseView from './ResponseView';
 import StatusSection from './StatusSection';
@@ -67,6 +70,10 @@ const NodePanel = ({ width, flow, node, request, requests, upstream, environment
   const body = request?.request?.body;
   const savedBody = getBodyText(request);
   const isWebSocket = request?.type === 'ws-request';
+  const isSocket = isWebSocket || request?.type === 'grpc-request';
+  const connected = new Set(flow.edges.filter((edge) => edge.source === node.id).map((edge) => edge.sourceHandle));
+  // what a condition on the response can read: its status, or a field the spec documents
+  const conditionFields = useMemo(() => [{ value: 'res.status', label: 'status' }, ...fields.map((field) => ({ value: field.expression, label: field.label }))], [fields]);
 
   const setInputs = (next) => onChange({ ...node, inputs: { ...inputs, ...next } });
   const setExtractions = (next) => onChange({ ...node, extractions: next });
@@ -213,7 +220,10 @@ const NodePanel = ({ width, flow, node, request, requests, upstream, environment
         </div>
       )}
 
-      <StatusSection node={node} request={request} connected={new Set(flow.edges.filter((edge) => edge.source === node.id).map((edge) => edge.sourceHandle))} disabled={disabled} onChange={onChange} />
+      <StatusSection node={node} request={request} connected={connected} disabled={disabled} onChange={onChange} />
+      <BranchSection node={node} fields={conditionFields} suggestions={suggestions} connected={connected} disabled={disabled} onChange={onChange} />
+      <CheckSection node={node} result={result} fields={conditionFields} suggestions={suggestions} disabled={disabled} onChange={onChange} />
+      {!isSocket && <PollSection node={node} result={result} fields={conditionFields} suggestions={suggestions} disabled={disabled} onChange={onChange} />}
 
       <div className="panel-section">
         <div className="panel-subtitle">Share values of this response</div>
@@ -280,7 +290,7 @@ const NodePanel = ({ width, flow, node, request, requests, upstream, environment
                 {listFieldsOf(extraction).length > 0 && (
                   <Conditions
                     conditions={extraction.where || []}
-                    keys={listFieldsOf(extraction)}
+                    fields={listFieldsOf(extraction).map((key) => ({ value: key, label: key }))}
                     suggestions={suggestions}
                     disabled={disabled}
                     onChange={(where) => changeExtraction(position, { where })}

@@ -16,6 +16,11 @@ import { flattenItems, isItemARequest } from 'utils/collections/index';
 //   (or 'other') the user took away because nothing is connected to them.
 //   where picks the item of a list: the expression holds [0] for the list, and the first item that meets every condition (its field is, differs from or contains value, by op) is used instead.
 //   inputs.params / inputs.headers map a name to the value to send instead of the saved one; inputs.body is a JSON text or null.
+//   A condition on a response is { field, op?, value }: field is 'res.status' or a plain 'res.body...' path, compared with value by op.
+//   branches: [{ id: 'branch-…', conditions }] are exits too: the first branch whose conditions all hold, and that is connected, is
+//   taken instead of the edge of the status. checks: conditions the response must meet, else the node fails (the flow goes on).
+//   poll: { until: conditions, interval, attempts }: the request is sent again every interval seconds, at most attempts times, until
+//   its response meets every condition; when it never does the flow ends there.
 // Flows are saved with their application, in its flows.json.
 
 export const FLOW_REQUEST_TYPES = ['http-request', 'graphql-request', 'grpc-request', 'ws-request'];
@@ -41,6 +46,19 @@ export const DEFAULT_FLOW_TIMEOUT = 60;
 // How the field of an item of a list is compared with the value; a condition without op is 'equals'.
 export const WHERE_OPERATORS = { equals: 'equals', differs: 'differs from', contains: 'contains' };
 
+// The exit of a branch is its id, which never looks like a status.
+const BRANCH_PREFIX = 'branch-';
+export const isBranchKey = (key) => typeof key === 'string' && key.startsWith(BRANCH_PREFIX) && key.length > BRANCH_PREFIX.length;
+export const newBranch = (field = '') => ({ id: `${BRANCH_PREFIX}${uuid()}`, conditions: [{ field, value: '' }] });
+
+export const DEFAULT_POLL_INTERVAL = 2;
+export const DEFAULT_POLL_ATTEMPTS = 10;
+
+/** 'data.state equals done' for { field: 'res.body.data.state', value: 'done' }; 'status equals 200' for res.status. */
+export const getConditionLabel = ({ field, op, value }) => `${String(field).replace(/^res\.body\.?/, '').replace(/^res\./, '') || 'body'} ${WHERE_OPERATORS[op || 'equals']} ${value}`;
+
+export const getBranchLabel = (branch) => branch.conditions.map(getConditionLabel).join(' and ');
+
 const STORAGE_KEY = 'tern.flows';
 const NO_FLOWS = [];
 const NODE_SPACING = 300;
@@ -63,6 +81,26 @@ const sanitizeConditions = (where) => (Array.isArray(where) ? where : [where])
     value: text(condition.value)
   }));
 
+// Conditions on a response, kept while the user is still filling them in (an empty field never holds).
+const sanitizeResponseConditions = (conditions) => (Array.isArray(conditions) ? conditions : [])
+  .filter(isRecord)
+  .map((condition) => ({
+    field: text(condition.field),
+    ...(condition.op in WHERE_OPERATORS && condition.op !== 'equals' ? { op: condition.op } : {}),
+    value: text(condition.value)
+  }));
+
+const positiveInteger = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback);
+
+const sanitizeBranches = (branches) => (Array.isArray(branches) ? branches : [])
+  .map((branch) => ({ id: isBranchKey(branch?.id) ? branch.id : `${BRANCH_PREFIX}${uuid()}`, conditions: sanitizeResponseConditions(branch?.conditions) }))
+  .filter((branch) => branch.conditions.length);
+
+const sanitizePoll = (poll) => {
+  const until = sanitizeResponseConditions(poll?.until);
+  return until.length ? { until, interval: positiveInteger(poll.interval, DEFAULT_POLL_INTERVAL), attempts: positiveInteger(poll.attempts, DEFAULT_POLL_ATTEMPTS) } : null;
+};
+
 // The messages a WebSocket node sends, in order; an empty one is not worth sending.
 const sanitizeMessages = (messages) => (Array.isArray(messages) ? messages.filter((message) => typeof message === 'string') : []);
 
@@ -84,18 +122,24 @@ const sanitizeNode = (node) => ({
     name: text(extraction?.name),
     expression: text(extraction?.expression),
     ...(sanitizeConditions(extraction?.where).length ? { where: sanitizeConditions(extraction.where) } : {})
-  }))
+  })),
+  ...(sanitizeBranches(node?.branches).length ? { branches: sanitizeBranches(node.branches) } : {}),
+  ...(sanitizeResponseConditions(node?.checks).length ? { checks: sanitizeResponseConditions(node.checks) } : {}),
+  ...(sanitizePoll(node?.poll) ? { poll: sanitizePoll(node.poll) } : {})
 });
 
 // A status leaves a node through one edge only: the last one stored for it wins.
+// The edge of a branch goes with the branch.
 const sanitizeEdges = (edges, nodes) => {
   const nodeIds = new Set(nodes.map((node) => node.id));
+  const branchIds = new Set(nodes.flatMap((node) => (node.branches || []).map((branch) => `${node.id}/${branch.id}`)));
   const bySource = new Map();
   (Array.isArray(edges) ? edges : []).forEach((edge) => {
     const source = text(edge?.source);
     const target = text(edge?.target);
     const sourceHandle = text(edge?.sourceHandle);
     if (!nodeIds.has(source) || !nodeIds.has(target) || !sourceHandle) return;
+    if (isBranchKey(sourceHandle) && !branchIds.has(`${source}/${sourceHandle}`)) return;
     bySource.set(`${source}/${sourceHandle}`, { id: text(edge?.id) || uuid(), source, sourceHandle, target });
   });
   return [...bySource.values()];
@@ -356,4 +400,11 @@ export const getRequestLabel = (item) => {
   if (item?.type === 'grpc-request') return { method: 'GRPC', path: item.request?.method || getRequestUrlPath(item) };
   if (item?.type === 'ws-request') return { method: 'WS', path: getRequestUrlPath(item) };
   return { method: item?.request?.method || '', path: getRequestUrlPath(item) };
+};
+
+/** 'GET /users' for the request of a node, or its path in the application when the request is gone. */
+export const getNodeLabel = (node, request) => {
+  if (!request) return node.requestPath;
+  const { method, path } = getRequestLabel(request);
+  return `${method} ${path}`;
 };

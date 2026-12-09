@@ -4,7 +4,7 @@ import { v4 as uuid } from 'uuid';
 import { Background, ConnectionLineType, Controls, MarkerType, ReactFlow, useReactFlow } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useTheme } from 'styled-components';
-import { FLOW_DRAG, OTHER_STATUS, getRequestStatuses, getStatusKind } from 'utils/flows';
+import { FLOW_DRAG, OTHER_STATUS, getBranchLabel, getRequestStatuses, getStatusKind, isBranchKey } from 'utils/flows';
 import FlowNode from '../FlowNode';
 import StyledWrapper from './StyledWrapper';
 
@@ -30,7 +30,7 @@ const FlowCanvas = ({ flow, requestOf, results, running, selectedId, onSelect, o
 
   const nodes = useMemo(() => flow.nodes.map((node) => {
     const request = requestOf(node.requestPath);
-    const connected = flow.edges.filter((edge) => edge.source === node.id).map((edge) => edge.sourceHandle);
+    const connected = flow.edges.filter((edge) => edge.source === node.id && !isBranchKey(edge.sourceHandle)).map((edge) => edge.sourceHandle);
     const handles = new Set([...[...getRequestStatuses(request), ...node.statuses].filter((status) => !node.hidden.includes(status)), ...connected]);
     return {
       id: node.id,
@@ -38,11 +38,13 @@ const FlowCanvas = ({ flow, requestOf, results, running, selectedId, onSelect, o
       position: moving[node.id] || node.position,
       measured: measured[node.id],
       selected: node.id === selectedId,
-      data: { request, requestPath: node.requestPath, statuses: [...handles].sort(byStatus), result: results[node.id] }
+      data: { request, requestPath: node.requestPath, statuses: [...handles].sort(byStatus), branches: node.branches || [], result: results[node.id] }
     };
   }), [flow, requestOf, results, moving, measured, selectedId]);
 
   // After a run, the connections the flow took are green (red when it went on after a failure); the others are dashed.
+  const branchLabels = useMemo(() => Object.fromEntries(flow.nodes.flatMap((node) => (node.branches || []).map((branch) => [branch.id, getBranchLabel(branch)]))), [flow.nodes]);
+
   const edges = useMemo(() => flow.edges.map((edge) => {
     const hasRun = Object.keys(results).length > 0;
     const taken = results[edge.source] && results[edge.target]?.via === edge.sourceHandle;
@@ -60,13 +62,13 @@ const FlowCanvas = ({ flow, requestOf, results, running, selectedId, onSelect, o
       pathOptions: { borderRadius: 6 },
       ...(color ? { style: { stroke: color, strokeWidth: 2 } } : hasRun && !taken ? { style: { strokeDasharray: '6 4' } } : {}),
       markerEnd: { type: MarkerType.ArrowClosed, ...(color ? { color } : {}) },
-      label: edge.sourceHandle === OTHER_STATUS ? 'Other' : edge.sourceHandle,
+      label: edge.sourceHandle === OTHER_STATUS ? 'Other' : branchLabels[edge.sourceHandle] || edge.sourceHandle,
       labelStyle: { fontSize: 10, fontFamily: 'monospace', fill: color || theme.colors.text.muted },
       labelBgStyle: { fill: theme.background.mantle },
       labelBgPadding: [4, 2],
       labelBgBorderRadius: 4
     };
-  }), [flow.edges, selectedEdgeId, results, theme]);
+  }), [flow.edges, branchLabels, selectedEdgeId, results, theme]);
 
   // Controlled canvas: only moves, sizes and selection are kept here; the rest goes to the flow itself.
   const onNodesChange = (changes) => changes.forEach((change) => {

@@ -3,7 +3,7 @@ import isEqual from 'lodash/isEqual';
 import { cancelRequest, sendRequest } from 'providers/ReduxStore/slices/collections/actions';
 import { runtimeVariablesUpdateEvent } from 'providers/ReduxStore/slices/collections';
 import { closeWsConnection } from 'utils/network';
-import { fillVariables, findRequestByPath, GRPC_STATUSES, OTHER_STATUS, WHERE_OPERATORS } from './index';
+import { fillVariables, findRequestByPath, getConditionLabel, GRPC_STATUSES, OTHER_STATUS, WHERE_OPERATORS } from './index';
 
 const RESULT_LISTS = ['assertionResults', 'testResults', 'preRequestTestResults', 'postResponseTestResults'];
 const MAX_NODE_RUNS = 50;
@@ -144,6 +144,12 @@ const readBodyPath = (response, path) => {
   return value;
 };
 
+const compareText = (found, op, wanted) => {
+  if (op === 'differs') return found !== wanted;
+  if (op === 'contains') return found.includes(wanted);
+  return found === wanted;
+};
+
 // The path with its first list index replaced by the position of the item whose field equals the wanted value
 // ({{variables}} in the value are filled in); null when the path has no list or no item matches.
 const pathToItem = (response, path, where, variables) => {
@@ -151,15 +157,42 @@ const pathToItem = (response, path, where, variables) => {
   if (listEnd < 0) return null;
   const list = readBodyPath(response, path.slice(0, listEnd));
   if (!Array.isArray(list)) return null;
-  const meets = (item, { field, op, value }) => {
-    const found = String(item[field]);
-    const wanted = fillVariables(value, variables);
-    if (op === 'differs') return found !== wanted;
-    if (op === 'contains') return found.includes(wanted);
-    return found === wanted;
-  };
+  const meets = (item, { field, op, value }) => compareText(String(item[field]), op, fillVariables(value, variables));
   const position = list.findIndex((item) => item !== null && typeof item === 'object' && where.every((condition) => meets(item, condition)));
   return position < 0 ? null : path.map((key, index) => (index === listEnd ? position : key));
+};
+
+// The value a condition reads: 'res.status', or a plain 'res.body...' path; undefined when it is not there.
+const readResponseValue = (response, field) => {
+  if (String(field).trim() === 'res.status') return response?.status;
+  const path = bodyPathOf(String(field));
+  return path ? readBodyPath(response, path) : undefined;
+};
+
+const asText = (value) => (value !== null && typeof value === 'object' ? JSON.stringify(value) : String(value));
+
+/** Whether the response meets the condition, and what it held there ({{variables}} in the value are filled in). A field that is not there only differs. */
+export const checkCondition = (response, { field, op, value }, variables) => {
+  if (!String(field).trim()) return { passed: false, found: undefined };
+  const found = readResponseValue(response, field);
+  if (found === undefined) return { passed: op === 'differs', found };
+  return { passed: compareText(asText(found), op, fillVariables(value, variables)), found };
+};
+
+const meetsAll = (response, conditions, variables) => conditions.every((condition) => checkCondition(response, condition, variables).passed);
+
+// The first branch whose conditions the response meets and that leads somewhere; null to go by the status.
+const branchTaken = (flow, node, response, variables) => (node.branches || []).find((branch) => flow.edges.some((edge) => edge.source === node.id && edge.sourceHandle === branch.id)
+  && meetsAll(response, branch.conditions, variables)) || null;
+
+// The checks of a node against its response; the first failed one becomes the error of the node.
+const withChecks = (node, result, variables) => {
+  if (!node.checks?.length || result.fatal || !result.response) return result;
+  const checks = node.checks.map((condition) => ({ ...condition, ...checkCondition(result.response, condition, variables) }));
+  const failed = checks.find((check) => !check.passed);
+  if (!failed) return { ...result, checks };
+  const error = `Check failed: ${getConditionLabel(failed)} (got ${failed.found === undefined ? 'nothing' : asText(failed.found)})`;
+  return { ...result, checks, status: 'failed', error: result.error || error };
 };
 
 // Puts the values taken so far in the variables of the application, for the requests that follow. The pipeline
@@ -334,14 +367,42 @@ const runNode = async (node, collectionUid, dispatch, getState, flowVariables, c
   publishVariables(dispatch, getState, collectionUid, flowVariables);
   if (SOCKET_TYPES.includes(item.type)) return runSocketNode(item, request, node, extractions, collectionUid, dispatch, getState, flowVariables, control);
   const startedAt = Date.now();
-  try {
-    await dispatch(sendRequest(request, collectionUid));
-  } catch (error) {
-    return { status: 'failed', fatal: true, error: error?.message || 'The request failed' };
+  const { poll } = node;
+  let after;
+  let attempts = 0;
+  let waitedOut = false;
+  // Without poll this runs once; with it the request is sent again until its response meets every condition of until.
+  for (;;) {
+    attempts += 1;
+    try {
+      await dispatch(sendRequest(request, collectionUid));
+    } catch (error) {
+      return { status: 'failed', fatal: true, error: error?.message || 'The request failed' };
+    }
+    await wait(30);
+    after = currentItem(getState, collectionUid, item.uid);
+    if (!poll || fatalErrorOf(after) || meetsAll(after?.response, poll.until, flowVariables)) break;
+    const pollEnded = () => control.cancelled || control.stop();
+    if (attempts >= poll.attempts || pollEnded()) {
+      waitedOut = !pollEnded();
+      break;
+    }
+    await until(pollEnded, poll.interval * 1000, control);
+    if (pollEnded()) break;
   }
-  await wait(30);
+  if (waitedOut) {
+    return {
+      status: 'failed',
+      fatal: true,
+      error: `Sent ${attempts} times; ${poll.until.map(getConditionLabel).join(' and ')} never held`,
+      attempts,
+      httpStatus: after?.response?.status,
+      exit: String(after?.response?.status),
+      duration: Date.now() - startedAt,
+      response: responseOf(after?.response)
+    };
+  }
 
-  const after = flattenItems(applicationOf(getState, collectionUid)?.items || []).find((candidate) => candidate.uid === item.uid);
   // A plain path in the body is read from the response itself; anything else is what the pipeline evaluated.
   const fromBody = {};
   extractions.forEach((extraction) => {
@@ -357,11 +418,13 @@ const runNode = async (node, collectionUid, dispatch, getState, flowVariables, c
   const missing = extractions.filter((extraction) => !(extraction.name in extracted));
 
   const fatal = fatalErrorOf(after) || (missing.length ? missing.map((extraction) => explainMissing(extraction, after?.response, flowVariables)).join('\n') : null);
-  const error = fatal || testFailureOf(after);
+  const stoppedWaiting = poll && !fatal && !meetsAll(after?.response, poll.until, flowVariables) ? 'Stopped while waiting' : null;
+  const error = fatal || stoppedWaiting || testFailureOf(after);
   return {
     status: error ? 'failed' : 'passed',
     fatal: Boolean(fatal),
     error,
+    ...(poll ? { attempts } : {}),
     httpStatus: after?.response?.status,
     exit: String(after?.response?.status),
     failedExit: after?.response?.status >= 400,
@@ -402,6 +465,7 @@ export const runFlow = (flow, collectionUid, options) => async (dispatch, getSta
 };
 
 const runFlowSteps = async (flow, collectionUid, { onNode = () => {}, shouldStop = () => false, startAt = null, only = false, variables = {} } = {}, control, dispatch, getState) => {
+  control.stop = shouldStop;
   const results = {};
   const report = (node, result) => {
     results[node.id] = result;
@@ -441,13 +505,11 @@ const runFlowSteps = async (flow, collectionUid, { onNode = () => {}, shouldStop
       if (!found) return null;
       const response = { status: 'RECEIVED', statusText: '', headers: current()?.headers, data: parseMessage(found.message), duration: Date.now() - kept.startedAt, messages: messagesOf(current(), kept.startedAt) };
       const extractions = node.extractions.filter((extraction) => extraction.name && extraction.expression);
-      const result = { ...socketResult('RECEIVED', response, extractions, collectionUid, dispatch, getState, flowVariables), via: 'CONNECTED' };
+      const result = { ...withChecks(node, socketResult('RECEIVED', response, extractions, collectionUid, dispatch, getState, flowVariables), flowVariables), via: 'CONNECTED' };
       Object.assign(flowVariables, result.extracted);
       report(node, result);
-      if (result.fatal) {
-        failure = failure || { node, error: result.error };
-        return { status: 'failed', message: result.error, results };
-      }
+      if (result.status === 'failed') failure = failure || { node, error: result.error };
+      if (result.fatal) return { status: 'failed', message: result.error, results };
       const edge = nextEdge(flow, node, 'RECEIVED');
       return edge ? await walk(flow.nodes.find((candidate) => candidate.id === edge.target), 'RECEIVED') : null;
     } finally {
@@ -478,9 +540,11 @@ const runFlowSteps = async (flow, collectionUid, { onNode = () => {}, shouldStop
         report(node, { status: 'failed', fatal: true, error: ownLimit ? `Timed out after ${node.timeout} s` : 'Timed out', via });
         return ownLimit ? timedOut(`A request took more than ${node.timeout} s: the flow was shut down`) : flowTimedOut();
       }
-      const result = { ...outcome, via };
-      Object.assign(flowVariables, result.extracted);
-      const edge = result.fatal ? null : nextEdge(flow, node, result.exit);
+      Object.assign(flowVariables, outcome.extracted);
+      const checked = withChecks(node, outcome, flowVariables);
+      const branch = checked.fatal ? null : branchTaken(flow, node, checked.response, flowVariables);
+      const result = { ...checked, via, ...(branch ? { branch: branch.id } : {}) };
+      const edge = result.fatal ? null : nextEdge(flow, node, branch ? branch.id : result.exit);
       const endedOnError = !edge && result.failedExit === true;
       report(node, endedOnError ? { ...result, status: 'failed', error: result.error || `Ended with status ${result.exit}` } : result);
 

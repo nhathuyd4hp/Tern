@@ -90,6 +90,17 @@ const StyledWrapper = styled.div`
     }
   }
 
+  .flow-summary-action {
+    margin-left: 0.75rem;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font-size: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+  }
+
   /* one row of fixed height: the lists scroll inside their own column instead of making the page longer (a wrapping row would grow with its tallest list) */
   .flow-body {
     display: flex;

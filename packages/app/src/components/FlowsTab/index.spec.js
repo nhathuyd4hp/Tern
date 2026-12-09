@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { act, fireEvent } from '@testing-library/react';
+import { act, fireEvent, within } from '@testing-library/react';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
 import { renderWithTheme } from 'components/OpenAPISyncTab/testUtils';
@@ -292,6 +292,54 @@ describe('FlowsTab', () => {
     fireEvent.click(getByLabelText('Remove status 418'));
     expect(queryByTestId('flow-status-418')).not.toBeInTheDocument();
     expect(queryByLabelText('Remove status 418')).not.toBeInTheDocument();
+  });
+
+  it('adds a branch on the response as an exit of the node, a field of the spec picked or typed', async () => {
+    const { getByText, getByLabelText, getByRole, getByTestId, getAllByTestId, queryByTestId } = await renderTab(applicationAt('FlowsSpecBranch'));
+
+    fireEvent.click(getByText('Create a flow'));
+    addRequest(getByText, '/me');
+    fireEvent.click(getByText('Add branch'));
+
+    const conditions = getByTestId('branch-conditions');
+    fireEvent.change(within(conditions).getByLabelText('Value of the field'), { target: { value: '200' } });
+    expect(getByTestId('flow-branch')).toHaveTextContent('status equals 200');
+
+    fireEvent.click(within(conditions).getByLabelText('Field'));
+    fireEvent.click(getByRole('option', { name: 'Type a field…' }));
+    fireEvent.change(within(conditions).getByLabelText('Field'), { target: { value: 'res.body.state' } });
+    expect(getByTestId('flow-branch')).toHaveTextContent('state equals 200');
+
+    fireEvent.click(getByLabelText('Remove branch'));
+    expect(queryByTestId('flow-branch')).not.toBeInTheDocument();
+    expect(getAllByTestId('flow-node')).toHaveLength(1);
+  });
+
+  it('adds checks and a wait on the response, and offers no wait for a WebSocket request', async () => {
+    const path = '/apps/FlowsSpecChecks';
+    const items = [
+      ...application.items.map((item) => ({ ...item, pathname: item.pathname.replace('/apps/FlowsSpec/', path + '/') })),
+      { uid: 'w1', type: 'ws-request', name: 'Live feed', request: { method: 'GET', url: 'wss://host/live', params: [], headers: [] }, pathname: path + '/live.yml' }
+    ];
+    const { getByText, getByTestId, getByTitle, queryByTestId, queryByLabelText } = await renderTab({ ...application, pathname: path, items });
+
+    fireEvent.click(getByText('Create a flow'));
+    addRequest(getByText, '/me');
+
+    fireEvent.click(within(getByTestId('node-checks')).getByText('Add condition'));
+    expect(within(getByTestId('node-checks')).getAllByTestId('condition-row')).toHaveLength(1);
+
+    expect(queryByLabelText('Seconds between two tries')).not.toBeInTheDocument();
+    fireEvent.click(within(getByTestId('node-poll')).getByText('Add condition'));
+    expect(queryByLabelText('Seconds between two tries')).toHaveAttribute('placeholder', '2');
+    // taking the last condition away takes the wait away
+    fireEvent.click(within(getByTestId('node-poll')).getByTitle('Remove condition'));
+    expect(queryByLabelText('Seconds between two tries')).not.toBeInTheDocument();
+
+    fireEvent.click(getByTitle('Remove request'));
+    addRequest(getByText, '/live');
+    expect(getByTestId('node-checks')).toBeInTheDocument();
+    expect(queryByTestId('node-poll')).not.toBeInTheDocument();
   });
 
   it('no longer offers a status once it is added, and offers Other again after it was taken away', async () => {

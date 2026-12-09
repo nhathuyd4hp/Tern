@@ -513,4 +513,93 @@ describe('runFlow', () => {
     ]);
     expect(sent.body).toMatchObject({ mode: 'json', json: '{"user":"a"}' });
   });
+
+  // Each request answers with the next body of its list (the last one again once the list is used up).
+  const respondWithBodies = (store, bodies) => {
+    const sentCount = {};
+    mockSendRequest.mockImplementation((sent) => async () => {
+      const list = bodies[sent.name] || [{}];
+      const position = Math.min(sentCount[sent.name] = (sentCount[sent.name] ?? -1) + 1, list.length - 1);
+      store.application.items.find((candidate) => candidate.uid === sent.uid).response = { status: 200, duration: 5, data: list[position] };
+    });
+  };
+
+  it('takes the first connected branch whose conditions the response meets, before the status', async () => {
+    const store = makeStore([request('job'), request('done'), request('pending'), request('other')]);
+    respondWithBodies(store, { job: [{ data: { state: 'done', count: 3 } }] });
+    const flow = flowOf([
+      node('job', {
+        branches: [
+          { id: 'branch-unconnected', conditions: [{ field: 'res.body.data.count', value: '3' }] },
+          { id: 'branch-pending', conditions: [{ field: 'res.body.data.state', value: 'pending' }] },
+          { id: 'branch-done', conditions: [{ field: 'res.body.data.state', value: '{{wanted}}' }, { field: 'res.body.data.count', op: 'differs', value: '0' }] }
+        ]
+      }),
+      node('done'), node('pending'), node('other')
+    ], [edge('job', 'branch-pending', 'pending'), edge('job', 'branch-done', 'done'), edge('job', '200', 'other')]);
+
+    const outcome = await store.dispatch(runFlow(flow, 'app-1', { variables: { wanted: 'done' } }));
+
+    expect(ranOrder()).toEqual(['job', 'done']);
+    expect(outcome.results.job).toMatchObject({ exit: '200', branch: 'branch-done' });
+    expect(outcome.results.done.via).toBe('branch-done');
+  });
+
+  it('goes by the status when no branch holds', async () => {
+    const store = makeStore([request('job'), request('done'), request('other')]);
+    respondWithBodies(store, { job: [{ data: { state: 'pending' } }] });
+    const flow = flowOf([node('job', { branches: [{ id: 'branch-done', conditions: [{ field: 'res.body.data.state', value: 'done' }] }] }), node('done'), node('other')],
+      [edge('job', 'branch-done', 'done'), edge('job', '200', 'other')]);
+
+    await store.dispatch(runFlow(flow, 'app-1'));
+
+    expect(ranOrder()).toEqual(['job', 'other']);
+  });
+
+  it('fails a node whose checks do not hold, and goes on', async () => {
+    const store = makeStore([request('user'), request('next')]);
+    respondWithBodies(store, { user: [{ id: 7, name: 'Ann', tags: ['a'] }] });
+    const flow = flowOf([node('user', {
+      checks: [
+        { field: 'res.status', value: '200' },
+        { field: 'res.body.name', op: 'contains', value: 'An' },
+        { field: 'res.body.id', value: '8' },
+        { field: 'res.body.missing', op: 'differs', value: 'x' }
+      ]
+    }), node('next')], [edge('user', '200', 'next')]);
+
+    const outcome = await store.dispatch(runFlow(flow, 'app-1'));
+
+    expect(ranOrder()).toEqual(['user', 'next']);
+    expect(outcome.status).toBe('failed');
+    expect(outcome.results.user.status).toBe('failed');
+    expect(outcome.results.user.error).toBe('Check failed: id equals 8 (got 7)');
+    expect(outcome.results.user.checks.map((check) => check.passed)).toEqual([true, true, false, true]);
+  });
+
+  it('sends a request again until its response meets the conditions', async () => {
+    const store = makeStore([request('job'), request('next')]);
+    respondWithBodies(store, { job: [{ state: 'queued' }, { state: 'running' }, { state: 'done', id: 'x1' }] });
+    const flow = flowOf([node('job', {
+      poll: { until: [{ field: 'res.body.state', value: 'done' }], interval: 0.01, attempts: 5 },
+      extractions: [{ name: 'jobId', expression: 'res.body.id' }]
+    }), node('next')], [edge('job', '200', 'next')]);
+
+    const outcome = await store.dispatch(runFlow(flow, 'app-1'));
+
+    expect(ranOrder()).toEqual(['job', 'job', 'job', 'next']);
+    expect(outcome.status).toBe('passed');
+    expect(outcome.results.job).toMatchObject({ attempts: 3, extracted: { jobId: 'x1' } });
+  });
+
+  it('ends the flow when the conditions never hold', async () => {
+    const store = makeStore([request('job'), request('next')]);
+    respondWithBodies(store, { job: [{ state: 'queued' }] });
+    const flow = flowOf([node('job', { poll: { until: [{ field: 'res.body.state', value: 'done' }], interval: 0.01, attempts: 3 } }), node('next')], [edge('job', '200', 'next')]);
+
+    const outcome = await store.dispatch(runFlow(flow, 'app-1'));
+
+    expect(ranOrder()).toEqual(['job', 'job', 'job']);
+    expect(outcome).toMatchObject({ status: 'failed', message: 'Sent 3 times; state equals done never held' });
+  });
 });
