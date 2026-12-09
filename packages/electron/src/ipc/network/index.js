@@ -42,9 +42,24 @@ const registerGrpcEventHandlers = require('./grpc-event-handlers');
 const { registerWsEventHandlers } = require('./ws-event-handlers');
 const { getCertsAndProxyConfig, buildCertsAndProxyConfig } = require('./cert-utils');
 const { easterEggResponse } = require('../../utils/woof');
+const { checkResponseContract } = require('../../utils/openapi-contract');
+const { storedSpecForRequest } = require('../openapi-sync');
 const { buildFormUrlEncodedPayload, isFormData, getMediaType, extractBoundaryFromContentType } = require('@tern/common').utils;
 
 const ERROR_OCCURRED_WHILE_EXECUTING_REQUEST = 'Error occurred while executing the request!';
+
+// A response of a request synced from an OpenAPI spec is set against the schema the spec documents for it, as `contract`.
+// The check only informs: whatever goes wrong in it, the response goes back as it came.
+const addContractCheck = (response, item, collection) => {
+  if (response.error || response.stream || item?.type !== 'http-request') return;
+  try {
+    const spec = storedSpecForRequest(collection.pathname, item.pathname);
+    const contract = spec && checkResponseContract(spec, { method: item.request?.method, url: response.url, status: response.status, data: response.data });
+    if (contract) response.contract = contract;
+  } catch (error) {
+    console.warn('[OpenAPI contract] The response could not be checked against the spec:', error);
+  }
+};
 
 const saveCookies = (url, headers) => {
   if (preferencesUtil.shouldStoreCookies()) {
@@ -1320,6 +1335,7 @@ const registerNetworkIpc = (mainWindow) => {
     const envVars = getEnvVars(environment);
     const processEnvVars = getProcessEnvVars(collectionUid);
     const response = await runRequest({ item, collection, envVars, processEnvVars, runtimeVariables, runInBackground: false });
+    addContractCheck(response, item, collection);
     if (response.stream) {
       const stream = response.stream;
       response.stream = { running: response.status >= 200 && response.status < 300 };

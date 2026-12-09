@@ -1196,6 +1196,38 @@ const loadStoredSpecIfAny = (collectionPath, brunoConfig, folder) => {
   return null;
 };
 
+// Parsed specs by file while the file is unchanged: every response of a synced request is checked against its spec.
+const parsedSpecs = new Map();
+
+const samePathPrefix = (relative, folder) => (process.platform === 'win32'
+  ? relative.toLowerCase().startsWith(`${folder.toLowerCase()}/`)
+  : relative.startsWith(`${folder}/`));
+
+/** The stored spec of the collection a request belongs to (the sync entry whose folder holds the request, the deepest one), or null. */
+const storedSpecForRequest = (collectionPath, requestPathname) => {
+  if (typeof collectionPath !== 'string' || typeof requestPathname !== 'string') return null;
+  const relative = posixifyPath(path.relative(collectionPath, requestPathname));
+  if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) return null;
+  const entry = getSpecEntriesForCollection(collectionPath)
+    .filter((candidate) => !normalizeFolder(candidate.folder) || samePathPrefix(relative, normalizeFolder(candidate.folder)))
+    .sort((a, b) => normalizeFolder(b.folder).length - normalizeFolder(a.folder).length)[0];
+  if (!entry) return null;
+
+  const specPath = path.join(getSpecsDir(), entry.filename);
+  let mtimeMs;
+  try {
+    mtimeMs = fs.statSync(specPath).mtimeMs;
+  } catch {
+    return null;
+  }
+  const cached = parsedSpecs.get(specPath);
+  if (cached?.mtimeMs === mtimeMs) return cached.spec;
+  const parsed = parseSpec(fs.readFileSync(specPath, 'utf8'));
+  const spec = isPlainObject(parsed) ? parsed : null;
+  parsedSpecs.set(specPath, { mtimeMs, spec });
+  return spec;
+};
+
 const storedSpecCollectionOf = (storedSpec, groupBy) => {
   if (!storedSpec) return null;
   try {
@@ -2255,6 +2287,7 @@ module.exports.cleanupSpecFilesForCollection = cleanupSpecFilesForCollection;
 module.exports.addFolderSyncEntry = addFolderSyncEntry;
 module.exports.syncEntriesAfterFolderChange = syncEntriesAfterFolderChange;
 module.exports.fetchRemoteText = fetchRemoteText;
+module.exports.storedSpecForRequest = storedSpecForRequest;
 
 /* istanbul ignore next */
 if (process.env.NODE_ENV === 'test') {

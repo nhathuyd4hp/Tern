@@ -1,6 +1,6 @@
 import '@testing-library/jest-dom';
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { ThemeProvider } from 'providers/Theme';
 import { Provider } from 'react-redux';
 import { configureStore } from '@reduxjs/toolkit';
@@ -56,5 +56,21 @@ describe('ResponseAlertsSection', () => {
   it('leaves out the error card while it is closed', () => {
     const { container } = renderSection(responsePaneErrors({ isCardClosed: true }));
     expect(renderedTestIds(container)).toEqual(['unresolved-variables-info']);
+  });
+
+  it('lists where the response differs from the spec, five at first', () => {
+    const errors = Array.from({ length: 7 }, (_, index) => ({ path: `/items/${index}/id`, message: 'must be integer' }));
+    const { container } = renderSection(responsePaneErrors({ errors: [] }), { ...item, unresolvedVariables: null, response: { contract: { operation: 'GET /items', errors } } });
+
+    expect(renderedTestIds(container)).toEqual(['contract-mismatch']);
+    expect(screen.getByTestId('contract-mismatch')).toHaveTextContent('The response does not match the spec of GET /items:');
+    expect(screen.getAllByRole('listitem')).toHaveLength(5);
+    fireEvent.click(screen.getByText('Show 2 more'));
+    expect(screen.getAllByRole('listitem')).toHaveLength(7);
+  });
+
+  it('says nothing of a response that matches its spec', () => {
+    const { container } = renderSection(responsePaneErrors({ errors: [] }), { ...item, unresolvedVariables: null, response: { contract: { operation: 'GET /items', errors: [] } } });
+    expect(container).toBeEmptyDOMElement();
   });
 });

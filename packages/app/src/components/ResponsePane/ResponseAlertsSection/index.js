@@ -1,5 +1,6 @@
 import React from 'react';
 import classnames from 'classnames';
+import ContractMismatch from '../ContractMismatch';
 import ResponseErrorsCard from '../ResponseErrorsCard';
 import UnresolvedVariablesInfo from '../UnresolvedVariablesInfo';
 import StyledWrapper from './StyledWrapper';
@@ -8,8 +9,10 @@ const ResponseAlertsSection = ({ item, collection, responsePaneErrors }) => {
   const { errors, isCardClosed, closeCard, isCardFullPane, toggleCardFullPane } = responsePaneErrors;
   const showsErrorsCard = errors.length > 0 && !isCardClosed;
   const showsUnresolvedVariables = !isCardFullPane && item.unresolvedVariables?.length > 0;
+  const contract = item.response?.contract;
+  const showsContractMismatch = !isCardFullPane && contract?.errors?.length > 0;
 
-  if (!showsErrorsCard && !showsUnresolvedVariables) return null;
+  if (!showsErrorsCard && !showsUnresolvedVariables && !showsContractMismatch) return null;
 
   return (
     <StyledWrapper className={classnames({ 'full-pane': isCardFullPane })}>
@@ -25,6 +28,7 @@ const ResponseAlertsSection = ({ item, collection, responsePaneErrors }) => {
         />
       )}
       {showsUnresolvedVariables && <UnresolvedVariablesInfo item={item} collection={collection} />}
+      {showsContractMismatch && <ContractMismatch key={item.requestUid} contract={contract} />}
     </StyledWrapper>
   );
 };
